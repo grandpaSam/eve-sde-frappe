@@ -1,0 +1,60 @@
+{
+ "actions": [],
+ "creation": "2026-12-15 12:00:00.000000",
+ "description": "An item type from the current SDE release (read-only view; nothing is stored). Name = type_id.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "type_name",
+  "group_name",
+  "category_name"
+ ],
+ "fields": [
+  {
+   "fieldname": "type_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "group_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Group",
+   "read_only": 1
+  },
+  {
+   "fieldname": "category_name",
+   "fieldtype": "Data",
+   "label": "Category",
+   "read_only": 1
+  }
+ ],
+ "in_create": 1,
+ "is_virtual": 1,
+ "modified": "2026-12-17 08:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "EVE Data",
+ "name": "EVE Type",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "read": 1,
+   "role": "Desk User",
+   "select": 1
+  },
+  {
+   "read": 1,
+   "role": "System Manager",
+   "select": 1
+  }
+ ],
+ "read_only": 1,
+ "search_fields": "type_name",
+ "show_title_field_in_link": 1,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "type_name"
+}
