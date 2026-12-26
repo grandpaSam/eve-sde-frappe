@@ -82,6 +82,39 @@ class SolarSystem:
 	wormhole_class_id: int | None
 
 
+@dataclass(frozen=True)
+class IndustryBonus:
+	"""One bonus a structure or rig gives. Fractions: 0.042 means 4.2% less."""
+
+	activity: str  # manufacturing, reaction, copying, invention, ...
+	kind: str  # material / time / cost
+	filter_id: int | None  # products it applies to (None: all)
+	high: float
+	low: float
+	null: float  # nullsec and wormholes
+
+
+@dataclass(frozen=True)
+class ProductFilter:
+	"""A product group that rigs target, e.g. "Small T2 Ships"."""
+
+	filter_id: int
+	name: str | None
+	category_ids: frozenset[int]
+	group_ids: frozenset[int]
+
+	def matches(self, info: TypeInfo | None) -> bool:
+		return info is not None and (info.group_id in self.group_ids or info.category_id in self.category_ids)
+
+
+def security_band(security_status: float) -> str:
+	"""high / low / null, from the system's true security (rounded as the game shows it)."""
+	if 0 < security_status < 0.05:
+		return "low"  # the game shows 0.1, not 0.0
+	shown = int(security_status * 10 + 0.5) / 10 if security_status > 0 else 0.0
+	return "high" if shown >= 0.5 else "low" if shown > 0 else "null"
+
+
 class SDE:
 	"""One release, opened read-only. Safe to share across threads (one connection each)."""
 
@@ -268,6 +301,80 @@ class SDE:
 			(system_id,),
 		)
 		return SolarSystem(*row[0]) if row else None
+
+	def search_systems(self, text: str, limit: int = 20) -> list[SolarSystem]:
+		"""Solar systems whose name contains ``text`` (or whose id is ``text``), best matches first."""
+		text = (text or "").strip()
+		escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+		rows = self._q(
+			"""SELECT system_id FROM solar_systems WHERE name LIKE ? ESCAPE '\\' OR system_id = ?
+			ORDER BY lower(name) = lower(?) DESC, name LIKE ? ESCAPE '\\' DESC, name LIMIT ?""",
+			(f"%{escaped}%", int(text) if text.isdigit() else -1, text, f"{escaped}%", int(limit)),
+		)
+		return [self.solar_system(r[0]) for r in rows]
+
+	# ------------------------------------------------------------ structures and rigs
+
+	@property
+	def has_industry_bonuses(self) -> bool:
+		"""False for files built before the loader read them: update the SDE to get them."""
+		return int(self.meta.get("loader_version") or 0) >= 2
+
+	def industry_bonuses(self, type_id: int) -> list[IndustryBonus]:
+		"""What a structure type or one of its rigs gives to industry jobs."""
+		if not self.has_industry_bonuses:
+			return []
+		return [
+			IndustryBonus(*r)
+			for r in self._q(
+				"""SELECT activity, kind, filter_id, high, low, nullsec FROM industry_bonuses
+				WHERE type_id=? ORDER BY activity, kind, filter_id""",
+				(type_id,),
+			)
+		]
+
+	def product_filters(self) -> dict[int, ProductFilter]:
+		if not self.has_industry_bonuses:
+			return {}
+		members: dict[int, dict[str, set[int]]] = {}
+		for filter_id, kind, member in self._q("SELECT filter_id, kind, id FROM industry_filter_members"):
+			members.setdefault(filter_id, {"category": set(), "group": set()})[kind].add(member)
+		return {
+			i: ProductFilter(
+				i, name, frozenset(members.get(i, {}).get("category", ())), frozenset(members.get(i, {}).get("group", ()))
+			)
+			for i, name in self._q("SELECT filter_id, name FROM industry_filters ORDER BY filter_id")
+		}
+
+	def structures(self) -> list[TypeInfo]:
+		"""Published structures that take rigs (Raitaru, Tatara, Fortizar...), by name."""
+		if not self.has_industry_bonuses:
+			return []
+		found = self.resolve_many(
+			r[0] for r in self._q(
+				"""SELECT s.type_id FROM structure_rig_sizes s JOIN types t USING (type_id) JOIN groups g USING (group_id)
+				WHERE g.category_id = ? AND t.published = 1""",
+				(sde_loader.STRUCTURE_CATEGORY_ID,),
+			)
+		)
+		return sorted(found.values(), key=lambda t: t.name or "")
+
+	def industry_rigs(self, structure_type_id: int) -> list[TypeInfo]:
+		"""Published industry rigs that fit this structure type (size and kind), by name."""
+		if not self.has_industry_bonuses:
+			return []
+		found = self.resolve_many(
+			r[0] for r in self._q(
+				"""SELECT rig.type_id FROM structure_rig_sizes rig
+				JOIN structure_rig_fits f ON f.type_id = rig.type_id
+				JOIN structure_rig_sizes s ON s.rig_size = rig.rig_size
+				JOIN types st ON st.type_id = s.type_id AND st.group_id = f.group_id
+				JOIN types t ON t.type_id = rig.type_id
+				WHERE s.type_id = ? AND t.published = 1""",
+				(structure_type_id,),
+			)
+		)
+		return sorted(found.values(), key=lambda t: t.name or "")
 
 	# ------------------------------------------------------------ skills
 

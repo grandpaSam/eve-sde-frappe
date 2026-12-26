@@ -3,7 +3,9 @@
 Virtual DocType: no table, nothing stored. The document name is the type_id (as text),
 which is what Link fields to it store: a permanent reference, never a name.
 Searches go through ``search`` (hooks: standard_queries); it offers manufacturing and
-reaction products only, unless the field's query passes ``{"any_type": 1}``.
+reaction products only, unless the field's query passes ``{"any_type": 1}``,
+``{"structures": 1}`` (Upwell structures) or ``{"rigs_for": <structure type_id>}`` (industry
+rigs that fit it).
 
 Forms that link EVE Type must call ``seed_titles`` in their ``onload``: see there.
 """
@@ -76,10 +78,17 @@ class EVEType(Document):
 def search(doctype, txt, searchfield, start, page_len, filters, **kwargs):
 	"""Link search for EVE Type: (type_id, name, group), best matches first.
 
-	Buildable types only, unless ``filters`` has ``any_type`` (e.g. reserved stock).
+	Buildable types only, unless ``filters`` says otherwise (see the module docstring).
 	"""
 	start, page_len = int(start or 0), int(page_len or SEARCH_LIMIT)
-	any_type = isinstance(filters, dict) and frappe.utils.cint(filters.get("any_type"))
+	filters = filters if isinstance(filters, dict) else {}
+	if "rigs_for" in filters or filters.get("structures"):
+		current = _current()
+		listed = current.industry_rigs(frappe.utils.cint(filters["rigs_for"])) if "rigs_for" in filters else current.structures()
+		words = (txt or "").lower().split()
+		found = [i for i in listed if txt == str(i.type_id) or all(w in (i.name or "").lower() for w in words)]
+		return [(str(i.type_id), i.name, i.group_name) for i in found[start : start + page_len]]
+	any_type = frappe.utils.cint(filters.get("any_type"))
 	found = _current().search_types(txt, limit=start + page_len, buildable=not any_type)
 	return [(str(i.type_id), i.name, i.group_name) for i in found[start:]]
 

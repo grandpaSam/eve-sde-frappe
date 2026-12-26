@@ -26,7 +26,7 @@ from pathlib import Path
 import requests
 
 SDE_INDEX_URL = "https://sde.evetech.net/tranquility/latest/"
-LOADER_VERSION = 1
+LOADER_VERSION = 2  # raise when SCHEMA changes: files built by an older loader are rebuilt on the next update
 POINTER_FILE = "CURRENT"
 KEEP_RELEASES = 2  # current + previous (CCP itself only keeps two downloadable)
 LANGUAGE = "en"
@@ -43,8 +43,32 @@ REQUIRED_KEYS = {
 	"planetSchematics": {"schematicID", "cycleTime", "name", "types"},
 	"mapRegions": {"regionID", "name"},
 	"mapSolarSystems": {"solarSystemID", "name", "regionID", "constellationID", "securityStatus"},
+	# Industry bonuses, last: typeDogma is read against the tables before it.
+	"dogmaAttributes": {"attributeID", "name"},
+	"industryTargetFilters": {"targetFilterID", "name", "categoryIDs", "groupIDs"},
+	"industryModifierSources": {"typeID"},
+	"typeDogma": {"typeID"},
 }
 ACTIVITIES = ("manufacturing", "invention", "reaction", "copying", "research_material", "research_time")
+
+# Industry bonuses of structures and their rigs. CCP names, per type, the attribute behind each
+# bonus (industryModifierSources). For structures that attribute is the multiplier itself
+# (0.99); for rigs it is filled in at run time from these percentages (-2) and the security
+# multiplier, so we do the same.
+MODIFIER_ACTIVITIES = {
+	"manufacturing": "manufacturing", "reaction": "reaction", "copying": "copying", "invention": "invention",
+	"researchMaterial": "research_material", "researchTime": "research_time",
+}
+RIG_PERCENT = {
+	"material": ("attributeEngRigMatBonus", "attributeThukkerEngRigMatBonus", "RefRigMatBonus"),
+	"time": ("attributeEngRigTimeBonus", "RefRigTimeBonus"),
+	"cost": ("attributeEngRigCostBonus",),
+}
+SECURITY_MODIFIERS = ("hiSecModifier", "lowSecModifier", "nullSecModifier")
+STRUCTURE_CATEGORY_ID = 65
+STRUCTURE_MODULE_CATEGORY_ID = 66
+# Rigs of the faction Fortizars that replaced outposts: bonuses kept in other attributes, not read.
+UNREAD_RIG_GROUPS = ("Outpost Conversion Rigs",)
 
 # Validation floors, set below today's counts so ordinary churn passes but a broken or
 # truncated release does not.
@@ -55,6 +79,8 @@ MIN_ROWS = {
 	"blueprints": 4000,
 	"planet_schematics": 60,
 	"solar_systems": 8000,
+	"industry_bonuses": 200,
+	"structure_rig_sizes": 100,
 }
 MIN_ACTIVITIES = {"manufacturing": 4000, "invention": 900, "reaction": 100}
 # Known recipes that must resolve: (blueprint, activity, product).
@@ -98,6 +124,14 @@ CREATE TABLE solar_systems (
 	system_id INTEGER PRIMARY KEY, name TEXT, region_id INTEGER NOT NULL, constellation_id INTEGER NOT NULL,
 	security_status REAL NOT NULL, security_class TEXT, wormhole_class_id INTEGER
 );
+CREATE TABLE industry_filters (filter_id INTEGER PRIMARY KEY, name TEXT);
+CREATE TABLE industry_filter_members (filter_id INTEGER NOT NULL, kind TEXT NOT NULL, id INTEGER NOT NULL);
+CREATE TABLE industry_bonuses (
+	type_id INTEGER NOT NULL, activity TEXT NOT NULL, kind TEXT NOT NULL, filter_id INTEGER,
+	high REAL NOT NULL, low REAL NOT NULL, nullsec REAL NOT NULL
+);
+CREATE TABLE structure_rig_sizes (type_id INTEGER PRIMARY KEY, rig_size INTEGER NOT NULL);
+CREATE TABLE structure_rig_fits (type_id INTEGER NOT NULL, group_id INTEGER NOT NULL);
 """
 
 INDEXES = """
@@ -109,6 +143,8 @@ CREATE INDEX ix_bp_products_type ON blueprint_products (type_id, activity);
 CREATE INDEX ix_bp_skills ON blueprint_skills (blueprint_type_id, activity);
 CREATE INDEX ix_pi_types ON planet_schematic_types (schematic_id);
 CREATE INDEX ix_pi_types_type ON planet_schematic_types (type_id, is_input);
+CREATE INDEX ix_industry_bonuses ON industry_bonuses (type_id);
+CREATE INDEX ix_structure_rig_fits ON structure_rig_fits (type_id);
 """
 
 
@@ -213,7 +249,7 @@ def update(
 	if not release or "tables" not in index:
 		raise LoaderError("SDE index has no release id or table list")
 
-	if not force and current_release(sde_dir) == release and release_path(sde_dir, release).exists():
+	if not force and current_release(sde_dir) == release and _built_by_this_loader(release_path(sde_dir, release)):
 		return LoadResult(release=release, build_number=index.get("buildNumber"), changed=False)
 
 	started = time.monotonic()
@@ -239,6 +275,20 @@ def update(
 	)
 
 
+def _built_by_this_loader(path: Path) -> bool:
+	if not path.exists():
+		return False
+	try:
+		conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+		try:
+			row = conn.execute("SELECT value FROM meta WHERE key = 'loader_version'").fetchone()
+		finally:
+			conn.close()
+	except sqlite3.Error:
+		return False
+	return bool(row) and row[0] == str(LOADER_VERSION)
+
+
 def build(path: Path, index: dict, fetcher, log: Callable[[str], None] = lambda msg: None) -> dict:
 	"""Download the needed tables of the release described by ``index`` into a new SQLite file."""
 	tables = index["tables"]
@@ -249,9 +299,14 @@ def build(path: Path, index: dict, fetcher, log: Callable[[str], None] = lambda 
 	conn = sqlite3.connect(path)
 	try:
 		conn.executescript(SCHEMA)
+		bonuses = _IndustryBonuses(conn)
 		for table in REQUIRED_KEYS:
 			log(f"loading {table}")
-			_load_table(conn, table, _records(fetcher.lines(tables[table]["jsonl"]["url"]), table))
+			records = _records(fetcher.lines(tables[table]["jsonl"]["url"]), table)
+			if table in bonuses.TABLES:
+				bonuses.load(table, records)
+			else:
+				_load_table(conn, table, records)
 		conn.executescript(INDEXES)
 		_write_meta(conn, index)
 		conn.commit()
@@ -358,6 +413,79 @@ def _load_blueprints(conn: sqlite3.Connection, records: Iterator[dict]) -> None:
 				"INSERT INTO blueprint_skills VALUES (?,?,?,?)",
 				((bp, activity, s["typeID"], s["level"]) for s in data.get("skills", [])),
 			)
+
+
+class _IndustryBonuses:
+	"""Turns CCP's modifier tables and typeDogma into plain bonuses per type and security band.
+
+	Fractions saved: 0.042 means 4.2% less material, time or fee.
+	"""
+
+	TABLES = ("dogmaAttributes", "industryTargetFilters", "industryModifierSources", "typeDogma")
+
+	def __init__(self, conn: sqlite3.Connection):
+		self.conn = conn
+		self.attributes: dict[int, str] = {}
+		self.sources: dict[int, dict] = {}
+
+	def load(self, table: str, records: Iterator[dict]) -> None:
+		if table == "dogmaAttributes":
+			self.attributes = {r["attributeID"]: r["name"] for r in records}
+		elif table == "industryTargetFilters":
+			for r in records:
+				self.conn.execute("INSERT INTO industry_filters VALUES (?,?)", (r["targetFilterID"], _name(r["name"])))
+				members = [("category", i) for i in r["categoryIDs"]] + [("group", i) for i in r["groupIDs"]]
+				self.conn.executemany(
+					"INSERT INTO industry_filter_members VALUES (?,?,?)", ((r["targetFilterID"], k, i) for k, i in members)
+				)
+		elif table == "industryModifierSources":
+			self.sources = {r["typeID"]: r for r in records}
+		else:
+			self._load_dogma(records)
+
+	def _load_dogma(self, records: Iterator[dict]) -> None:
+		def types_in(category_id: int) -> dict[int, str]:
+			return dict(self.conn.execute(
+				"SELECT t.type_id, g.name FROM types t JOIN groups g USING (group_id) WHERE g.category_id = ?", (category_id,)
+			))
+
+		structures, modules = types_in(STRUCTURE_CATEGORY_ID), types_in(STRUCTURE_MODULE_CATEGORY_ID)
+		for r in records:
+			type_id = r["typeID"]
+			is_rig = type_id in modules and type_id in self.sources and modules[type_id] not in UNREAD_RIG_GROUPS
+			if type_id not in structures and not is_rig:
+				continue
+			values = {self.attributes.get(a["attributeID"]): a["value"] for a in r.get("dogmaAttributes", [])}
+			if "rigSize" in values:
+				self.conn.execute("INSERT INTO structure_rig_sizes VALUES (?,?)", (type_id, int(values["rigSize"])))
+			if is_rig:
+				groups = {int(v) for k, v in values.items() if k and k.startswith("canFitShipGroup")}
+				self.conn.executemany("INSERT INTO structure_rig_fits VALUES (?,?)", ((type_id, g) for g in sorted(groups)))
+			by_id = {a["attributeID"]: a["value"] for a in r.get("dogmaAttributes", [])}
+			for source, activity in MODIFIER_ACTIVITIES.items():
+				for kind, modifiers in self.sources.get(type_id, {}).get(source, {}).items():
+					for m in modifiers:
+						bands = (
+							self._rig_bands(type_id, kind, values) if is_rig
+							else self._structure_bands(type_id, by_id.get(m["dogmaAttributeID"]))
+						)
+						self.conn.execute(
+							"INSERT INTO industry_bonuses VALUES (?,?,?,?,?,?,?)", (type_id, activity, kind, m.get("filterID"), *bands)
+						)
+
+	@staticmethod
+	def _structure_bands(type_id: int, multiplier: float | None) -> tuple[float, float, float]:
+		if multiplier is None or not 0 < multiplier <= 1:
+			raise LoaderError(f"typeDogma: structure {type_id} has no usable industry multiplier ({multiplier})")
+		return (round(1 - multiplier, 6),) * 3
+
+	@staticmethod
+	def _rig_bands(type_id: int, kind: str, values: dict) -> tuple[float, float, float]:
+		percent = next((values[n] for n in RIG_PERCENT.get(kind, ()) if values.get(n)), None)
+		if percent is None or not -100 < percent < 0:
+			raise LoaderError(f"typeDogma: rig {type_id} has no usable {kind} bonus ({percent})")
+		# No multiplier for a band means the rig does nothing there (reactions in highsec).
+		return tuple(round(-percent / 100 * values.get(m, 0.0), 6) for m in SECURITY_MODIFIERS)
 
 
 def _write_meta(conn: sqlite3.Connection, index: dict) -> None:

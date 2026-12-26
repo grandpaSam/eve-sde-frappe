@@ -24,6 +24,8 @@ BASE_TABLES = {
 		{"categoryID": 6, "name": en("Ship"), "published": True},
 		{"categoryID": 9, "name": en("Blueprint"), "published": True},
 		{"categoryID": 4, "name": en("Material"), "published": True},
+		{"categoryID": 65, "name": en("Structure"), "published": True},
+		{"categoryID": 66, "name": en("Structure Module"), "published": True},
 	],
 	"groups": [
 		{"groupID": 268, "categoryID": 16, "name": en("Production"), "published": True},
@@ -32,6 +34,12 @@ BASE_TABLES = {
 		{"groupID": 25, "categoryID": 6, "name": en("Frigate"), "published": True},
 		{"groupID": 105, "categoryID": 9, "name": en("Frigate Blueprint"), "published": True},
 		{"groupID": 18, "categoryID": 4, "name": en("Mineral"), "published": True},
+		{"groupID": 1404, "categoryID": 65, "name": en("Engineering Complex"), "published": True},
+		{"groupID": 1406, "categoryID": 65, "name": en("Refinery"), "published": True},
+		{"groupID": 1816, "categoryID": 66, "name": en("Structure Engineering Rig M - Basic Small Ship ME"), "published": True},
+		{"groupID": 1900, "categoryID": 66, "name": en("Structure Reactor Rig M - ME"), "published": True},
+		{"groupID": 1901, "categoryID": 66, "name": en("Structure Engineering Rig M - Invention Cost"), "published": True},
+		{"groupID": 1902, "categoryID": 66, "name": en("Outpost Conversion Rigs"), "published": True},
 	],
 	"types": [
 		{"typeID": 3380, "groupID": 268, "name": en("Industry"), "published": True, "portionSize": 1},
@@ -52,6 +60,14 @@ BASE_TABLES = {
 		{"typeID": 2389, "groupID": 18, "name": en("PI In A"), "published": True, "portionSize": 1},
 		{"typeID": 3645, "groupID": 18, "name": en("PI In B"), "published": True, "portionSize": 1},
 		{"typeID": 9838, "groupID": 18, "name": en("PI Out"), "published": True, "portionSize": 1},
+		{"typeID": 35825, "groupID": 1404, "name": en("Raitaru"), "published": True, "portionSize": 1},
+		{"typeID": 35826, "groupID": 1404, "name": en("Azbel"), "published": True, "portionSize": 1},
+		{"typeID": 35835, "groupID": 1406, "name": en("Athanor"), "published": True, "portionSize": 1},
+		{"typeID": 37154, "groupID": 1816, "name": en("M-Set Small Ship ME I"), "published": True, "portionSize": 1},
+		{"typeID": 37155, "groupID": 1816, "name": en("M-Set Small Ship ME II"), "published": True, "portionSize": 1},
+		{"typeID": 46486, "groupID": 1900, "name": en("M-Set Reactor ME I"), "published": True, "portionSize": 1},
+		{"typeID": 43879, "groupID": 1901, "name": en("M-Set Invention Cost I"), "published": True, "portionSize": 1},
+		{"typeID": 47883, "groupID": 1902, "name": en("Outpost Rig"), "published": True, "portionSize": 1},
 	],
 	"marketGroups": [{"marketGroupID": 64, "name": en("Frigates"), "hasTypes": True},
 					 {"marketGroupID": 1857, "name": en("Minerals"), "hasTypes": True}],
@@ -105,7 +121,44 @@ BASE_TABLES = {
 	"mapRegions": [{"regionID": 10000002, "name": en("The Forge")}],
 	"mapSolarSystems": [
 		{"solarSystemID": 30000142, "name": en("Jita"), "regionID": 10000002, "constellationID": 20000020,
-		 "securityStatus": 0.9459, "securityClass": "B"}
+		 "securityStatus": 0.9459, "securityClass": "B"},
+		{"solarSystemID": 30004644, "name": en("V6-NY1"), "regionID": 10000002, "constellationID": 20000678,
+		 "securityStatus": -0.559},
+	],
+	"dogmaAttributes": [
+		{"attributeID": i, "name": name} for i, name in {
+			1298: "canFitShipGroup01", 1299: "canFitShipGroup02", 1547: "rigSize", 2355: "hiSecModifier",
+			2356: "lowSecModifier", 2357: "nullSecModifier", 2593: "attributeEngRigTimeBonus",
+			2594: "attributeEngRigMatBonus", 2595: "attributeEngRigCostBonus", 2600: "strEngMatBonus",
+			2601: "strEngCostBonus", 2602: "strEngTimeBonus", 2714: "RefRigMatBonus",
+		}.items()
+	],
+	"industryTargetFilters": [
+		{"targetFilterID": 5, "categoryIDs": [], "groupIDs": [25], "name": "Small T1 Ships"},
+		{"targetFilterID": 18, "categoryIDs": [4], "groupIDs": [], "name": "Composite Reactions"},
+	],
+	"industryModifierSources": [
+		*({"typeID": t, "manufacturing": {
+			"cost": [{"dogmaAttributeID": 2601}], "material": [{"dogmaAttributeID": 2600}], "time": [{"dogmaAttributeID": 2602}]},
+			"invention": {"cost": [{"dogmaAttributeID": 2601}], "time": [{"dogmaAttributeID": 2602}]}} for t in (35825, 35826)),
+		*({"typeID": t, "manufacturing": {"material": [{"dogmaAttributeID": 2544, "filterID": 5}]}} for t in (37154, 37155)),
+		{"typeID": 46486, "reaction": {"material": [{"dogmaAttributeID": 2718, "filterID": 18}], "time": []}},
+		{"typeID": 43879, "invention": {"cost": [{"dogmaAttributeID": 2563}]}},
+		{"typeID": 47883, "manufacturing": {"material": [{"dogmaAttributeID": 2600}]}},
+	],
+	"typeDogma": [
+		{"typeID": t, "dogmaAttributes": [{"attributeID": a, "value": v} for a, v in values.items()]}
+		for t, values in {
+			34: {1547: 2},
+			35825: {1547: 2, 2600: 0.99, 2601: 0.97, 2602: 0.85},
+			35826: {1547: 3, 2600: 0.99, 2601: 0.96, 2602: 0.8},
+			35835: {1547: 2},
+			37154: {1547: 2, 1298: 1404, 1299: 1406, 2355: 1, 2356: 1.9, 2357: 2.1, 2593: 0, 2594: -2, 2595: 0},
+			37155: {1547: 2, 1298: 1404, 1299: 1406, 2355: 1, 2356: 1.9, 2357: 2.1, 2593: 0, 2594: -2.4, 2595: 0},
+			46486: {1547: 2, 1298: 1406, 2356: 1, 2357: 1.1, 2714: -2},
+			43879: {1547: 2, 1298: 1404, 1299: 1406, 2355: 1, 2356: 1.9, 2357: 2.1, 2593: 0, 2594: 0, 2595: -10},
+			47883: {1547: 3, 2594: -1},
+		}.items()
 	],
 }
 
@@ -186,6 +239,22 @@ class TestLoader(SDETestCase):
 	def test_force_reloads_same_release(self):
 		self.load()
 		self.assertTrue(self.load(force=True).changed)
+
+	def test_file_from_an_older_loader_is_rebuilt(self):
+		with patch.object(sde_loader, "LOADER_VERSION", 1):
+			self.load()
+		old = sde.open_current(self.dir)
+		self.assertEqual((old.has_industry_bonuses, old.industry_bonuses(35825), old.structures()), (False, [], []))
+		sde._cache.clear()
+		self.assertTrue(self.load().changed)  # same release, not forced
+		self.assertTrue(sde.open_current(self.dir).has_industry_bonuses)
+		self.assertFalse(self.load().changed)
+
+	def test_rig_without_its_bonus_is_rejected(self):
+		tables = copy.deepcopy(BASE_TABLES)
+		rig = next(r for r in tables["typeDogma"] if r["typeID"] == 37154)
+		rig["dogmaAttributes"] = [a for a in rig["dogmaAttributes"] if a["attributeID"] != 2594]
+		self.assert_rejected_keeps_current(FakeFetcher("20261212T000000Z", tables), "no usable material bonus")
 
 	def test_new_release_keeps_previous_and_prunes_older(self):
 		for release in ("20261201T000000Z", "20261205T000000Z", "20261211T000000Z"):
@@ -303,6 +372,43 @@ class TestAccess(SDETestCase):
 		jita = self.sde.solar_system(30000142)
 		self.assertEqual((jita.name, jita.region_name, jita.security_class), ("Jita", "The Forge", "B"))
 		self.assertAlmostEqual(jita.security_status, 0.9459)
+
+	def test_security_bands(self):
+		bands = [sde.security_band(s) for s in (0.9459, 0.45, 0.4499, 0.03, 0.0, -0.559)]
+		self.assertEqual(bands, ["high", "high", "low", "low", "null", "null"])
+
+	def test_search_systems(self):
+		self.assertEqual([s.name for s in self.sde.search_systems("v6-")], ["V6-NY1"])
+		self.assertEqual([s.system_id for s in self.sde.search_systems("30000142")], [30000142])
+		self.assertEqual(self.sde.search_systems("%"), [])
+
+	def test_structure_bonuses(self):
+		got = {(b.activity, b.kind): (b.high, b.null, b.filter_id) for b in self.sde.industry_bonuses(35825)}
+		self.assertEqual(got[("manufacturing", "material")], (0.01, 0.01, None))
+		self.assertEqual(got[("invention", "time")], (0.15, 0.15, None))
+		self.assertEqual(self.sde.industry_bonuses(35835), [])  # an Athanor gives none
+
+	def test_rig_bonuses_scale_with_security(self):
+		(rig,) = self.sde.industry_bonuses(37155)
+		self.assertEqual((rig.activity, rig.kind, rig.filter_id), ("manufacturing", "material", 5))
+		self.assertEqual((rig.high, rig.low, rig.null), (0.024, 0.0456, 0.0504))
+		(reactor,) = self.sde.industry_bonuses(46486)
+		self.assertEqual((reactor.high, reactor.low, reactor.null), (0.0, 0.02, 0.022))
+		self.assertEqual(self.sde.industry_bonuses(47883), [])  # outpost rigs are not read
+
+	def test_product_filters(self):
+		ships = self.sde.product_filters()[5]
+		self.assertTrue(ships.matches(self.sde.resolve(587)))
+		self.assertFalse(ships.matches(self.sde.resolve(34)))
+		self.assertTrue(self.sde.product_filters()[18].matches(self.sde.resolve(34)))  # by category
+		self.assertFalse(ships.matches(None))
+
+	def test_rigs_that_fit(self):
+		names = lambda t: [r.name for r in self.sde.industry_rigs(t)]  # noqa: E731
+		self.assertEqual(names(35825), ["M-Set Invention Cost I", "M-Set Small Ship ME I", "M-Set Small Ship ME II"])
+		self.assertIn("M-Set Reactor ME I", names(35835))
+		self.assertEqual(names(35826), [])  # no L rigs in this release
+		self.assertEqual([s.name for s in self.sde.structures()], ["Athanor", "Azbel", "Raitaru"])
 
 	def test_skill_groups_only_published(self):
 		groups = self.sde.skill_groups()
